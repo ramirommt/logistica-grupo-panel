@@ -140,6 +140,11 @@ function base64ToUint8Array(b64) {
   return bytes;
 }
 
+function getWhatsAppProvider(env) {
+  if (env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID) return 'meta';
+  return '';
+}
+
 async function uploadPdfToMeta(env, pdfRow) {
   const version = env.WHATSAPP_API_VERSION || 'v21.0';
   const bytes = base64ToUint8Array(pdfRow.data_base64);
@@ -147,125 +152,19 @@ async function uploadPdfToMeta(env, pdfRow) {
   form.append('messaging_product', 'whatsapp');
   form.append('file', new Blob([bytes], { type: 'application/pdf' }), pdfRow.filename || 'guia.pdf');
 
-  const res = await fetch(`https://graph.facebook.com/${version}/${env.WHATSAPP_PHONE_ID}/media`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}` },
+  const res = await fetch(`https://graph.facebook.com/${version}/${env.WHATSAPP_PHONE_ID}/media`, { method: 'POST', headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}` },
     body: form
   });
   const data = await res.json();
   if (!res.ok || !data.id) {
-    throw new Error(data?.error?.message || `Error subiendo PDF a Meta (${res.status})`);
-  }
-  return data.id;
-}
-
-async function sendWhatsAppDocument(env, toPhone, mediaId, filename, caption, order, sede) {
-  const version = env.WHATSAPP_API_VERSION || 'v21.0';
-  const tplName = (env.WHATSAPP_TEMPLATE_NAME || '').trim();
-
-  const payload = tplName
-    ? {
-        messaging_product: 'whatsapp',
-        to: toPhone,
-        type: 'template',
-        template: {
-          name: tplName,
-          language: { code: env.WHATSAPP_TEMPLATE_LANG || 'es' },
-          components: [
-            {
-              type: 'header',
-              parameters: [{ type: 'document', document: { id: mediaId, filename } }]
-            },
-            {
-              type: 'body',
-              parameters: [
-                { type: 'text', text: sede.admin || 'equipo' },
-                { type: 'text', text: sede.name || '' },
-                { type: 'text', text: order.guide_no || order.code || 'Guía' }
-              ]
-            }
-          ]
-        }
-      }
-    : {
-        messaging_product: 'whatsapp',
-        to: toPhone,
-        type: 'document',
-        document: {
-          id: mediaId,
-          filename,
-          caption
-        }
-      };
-
-  const res = await fetch(`https://graph.facebook.com/${version}/${env.WHATSAPP_PHONE_ID}/messages`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.WHATSAPP_TOKEN}`,
+    throw new Error(data?.error?.message || `Error subiendo PDF a Meta (${res.status})`); } return data.id; }  async function sendWhatsAppDocument(env, toPhone, mediaId, filename, caption, order, sede) { const version = env.WHATSAPP_API_VERSION \vert{}\vert{} 'v21.0'; const tplName = (env.WHATSAPP_TEMPLATE_NAME \vert{}\vert{} '').trim();  const payload = tplName ? { messaging_product: 'whatsapp', to: toPhone, type: 'template', template: { name: tplName, language: { code: env.WHATSAPP_TEMPLATE_LANG \vert{}\vert{} 'es' }, components: [ { type: 'header', parameters: [{ type: 'document', document: { id: mediaId, filename } }] }, { type: 'body', parameters: [ { type: 'text', text: sede.admin \vert{}\vert{} 'equipo' }, { type: 'text', text: sede.name \vert{}\vert{} '' }, { type: 'text', text: order.guide_no \vert{}\vert{} order.code \vert{}\vert{} 'Guía' } ] } ] } } : { messaging_product: 'whatsapp', to: toPhone, type: 'document', document: { id: mediaId, filename, caption } };  const res = await fetch(`https://graph.facebook.com/${version}/${env.WHATSAPP_PHONE_ID}/messages`, { method: 'POST', headers: { Authorization: `Bearer ${env.WHATSAPP_TOKEN}`,
       'Content-Type': 'application/json'
     },
     body: JSON.stringify(payload)
   });
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(data?.error?.message || `Error enviando WhatsApp (${res.status})`);
-  }
-  return data;
-}
-
-export default {
-  async fetch(request, env) {
-    const url = new URL(request.url);
-    if (request.method === 'OPTIONS') return json({ ok: true });
-
-    if (!url.pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(request);
-    }
-
-    try {
-      const db = env.DB;
-      if (!db) return json({ error: 'Falta vincular la base D1 (binding DB) en wrangler.toml' }, 500);
-
-      await ensureSeeded(db);
-
-      // BOOTSTRAP
-      if (url.pathname === '/api/bootstrap' && request.method === 'GET') {
-        const [sedesRes, ordersRes, changesRes, tasksRes] = await Promise.all([
-          db.prepare('SELECT id, name, admin, phone FROM sedes ORDER BY sort_order, name').all(),
-          db.prepare('SELECT * FROM orders ORDER BY date DESC, created_at DESC').all(),
-          db.prepare('SELECT * FROM changes ORDER BY created_at DESC').all(),
-          db.prepare('SELECT * FROM tasks ORDER BY done ASC, created_at DESC').all()
-        ]);
-        const provider = getWhatsAppProvider(env);
-        return json({
-          sedes: sedesRes.results || [],
-          orders: (ordersRes.results || []).map(mapOrder),
-          changes: (changesRes.results || []).map(mapChange),
-          tasks: (tasksRes.results || []).map(mapTask),
-          whatsappConfigured: !!provider,
-          whatsappProvider: provider
-        });
-      }
-
-      // KIPU CHROME EXTENSION SYNC
-      if (url.pathname === '/api/kipu-sync' && request.method === 'POST') {
-        const body = await request.json();
-        const correlativo = String(body.correlativo || '').trim();
-        const tienda = String(body.tienda || '').trim();
-        if (!correlativo && !tienda) return json({ error: 'Falta correlativo o tienda' }, 400);
-
-        const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-        const allSedes = (await db.prepare('SELECT * FROM sedes').all()).results || [];
-        const tNorm = norm(tienda);
-        const matchedSede = allSedes.find(s => norm(s.name) === tNorm) ||
-          allSedes.find(s => norm(s.name) && (tNorm.includes(norm(s.name)) || norm(s.name).includes(tNorm))) ||
-          null;
-        const sedeId = matchedSede ? matchedSede.id : 's_test';
-
-        // Convertir dd/mm/yyyy -> yyyy-mm-dd si viene de Kipu
-        let isoDate = limaDateISO();
-        const dm = String(body.fecha || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-        if (dm) isoDate = `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+    throw new Error(data?.error?.message || `Error enviando WhatsApp (${res.status})`); } return data; }  async function dispatchPdfWhatsApp(env, toPhone, pdfRow, caption, order, sede) { const mediaId = await uploadPdfToMeta(env, pdfRow); const res = await sendWhatsAppDocument( env, toPhone, mediaId, pdfRow.filename \vert{}\vert{} 'guia.pdf', caption, order, sede ); return res?.messages?.[0]?.id \vert{}\vert{} ''; }  export default { async fetch(request, env) { const url = new URL(request.url); if (request.method === 'OPTIONS') return json({ ok: true });  if (!url.pathname.startsWith('/api/')) { if (env.ASSETS?.fetch) return env.ASSETS.fetch(request); return new Response('ASSETS no disponible', { status: 503 }); }  try { const db = env.DB; if (!db) return json({ error: 'Falta vincular la base D1 (binding DB) en wrangler.toml' }, 500);  await ensureSeeded(db);  // BOOTSTRAP if (url.pathname === '/api/bootstrap' && request.method === 'GET') { const [sedesRes, ordersRes, changesRes, tasksRes] = await Promise.all([ db.prepare('SELECT id, name, admin, phone FROM sedes ORDER BY sort_order, name').all(), db.prepare('SELECT * FROM orders ORDER BY date DESC, created_at DESC').all(), db.prepare('SELECT * FROM changes ORDER BY created_at DESC').all(), db.prepare('SELECT * FROM tasks ORDER BY done ASC, created_at DESC').all() ]); const provider = getWhatsAppProvider(env); return json({ sedes: sedesRes.results \vert{}\vert{} [], orders: (ordersRes.results \vert{}\vert{} []).map(mapOrder), changes: (changesRes.results \vert{}\vert{} []).map(mapChange), tasks: (tasksRes.results \vert{}\vert{} []).map(mapTask), whatsappConfigured: !!provider, whatsappProvider: provider }); }  // KIPU CHROME EXTENSION SYNC if (url.pathname === '/api/kipu-sync' && request.method === 'POST') { const body = await request.json(); const correlativo = String(body.correlativo \vert{}\vert{} '').trim(); const tienda = String(body.tienda \vert{}\vert{} '').trim(); if (!correlativo && !tienda) return json({ error: 'Falta correlativo o tienda' }, 400);  const norm = s => String(s \vert{}\vert{} '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim(); const allSedes = (await db.prepare('SELECT * FROM sedes').all()).results \vert{}\vert{} []; const tNorm = norm(tienda); const matchedSede = allSedes.find(s => norm(s.name) === tNorm) \vert{}\vert{} allSedes.find(s => norm(s.name) && (tNorm.includes(norm(s.name)) \vert{}\vert{} norm(s.name).includes(tNorm))) \vert{}\vert{} null; const sedeId = matchedSede ? matchedSede.id : 's_test';  let isoDate = limaDateISO(); const dm = String(body.fecha \vert{}\vert{} '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (dm) isoDate = `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
 
         const stamp = limaStamp();
         let existing = correlativo
@@ -281,11 +180,7 @@ export default {
           await db.prepare(
             `INSERT INTO orders (id, code, sede_id, type, date, status, guide_no, guide_sent, guide_sent_at, notes, history_json)
              VALUES (?, ?, ?, 'semanal', ?, 'salio', ?, 0, '', ?, ?)`
-          ).bind(orderId, correlativo || `KIPU-${Date.now().toString().slice(-4)}`, sedeId, isoDate, correlativo, notes, JSON.stringify({ programado: stamp, salio: stamp })).run();
-        }
-
-        if (body.pdfBase64) {
-          const filename = String(body.pdfFilename || `${correlativo || 'guia'}.pdf`).trim();
+          ).bind(orderId, correlativo || `KIPU-${Date.now().toString().slice(-4)}`, sedeId, isoDate, correlativo, notes, JSON.stringify({ programado: stamp, salio: stamp })).run(); }  if (body.pdfBase64) { const filename = String(body.pdfFilename \vert{}\vert{} `${correlativo || 'guia'}.pdf`).trim();
           const b64 = String(body.pdfBase64).replace(/^data:application\/pdf;base64,/, '');
           if (b64 && b64.length <= 2_800_000) {
             await db.batch([
@@ -331,218 +226,4 @@ export default {
             const code = `SEM-${today.slice(5).replace('-', '')}-${String(idx + 1).padStart(2, '0')}`;
             stmts.push(
               db.prepare(
-                `INSERT INTO orders (id, code, sede_id, type, date, status, guide_no, guide_sent, guide_sent_at, notes, history_json)
-                 VALUES (?, ?, ?, 'semanal', ?, 'programado', '', 0, '', '', ?)`
-              ).bind(id, code, s.id, today, JSON.stringify({ programado: stamp }))
-            );
-          }
-        });
-        if (stmts.length) await db.batch(stmts);
-        return json({ ok: true, created });
-      }
-
-      // ORDERS: CREATE
-      if (url.pathname === '/api/orders' && request.method === 'POST') {
-        const body = await request.json();
-        const id = uid('ord');
-        const status = body.status || 'programado';
-        const stamp = limaStamp();
-        const history = { [status]: stamp };
-        const guideSent = body.guideSent ? 1 : 0;
-        await db.prepare(
-          `INSERT INTO orders (id, code, sede_id, type, date, status, guide_no, guide_sent, guide_sent_at, notes, history_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-        ).bind(
-          id,
-          String(body.code || `PED-${Date.now().toString().slice(-4)}`).trim(),
-          body.sedeId,
-          body.type || 'adicional',
-          body.date || limaDateISO(),
-          status,
-          String(body.guideNo || '').trim(),
-          guideSent,
-          guideSent ? stamp : '',
-          String(body.notes || '').trim(),
-          JSON.stringify(history)
-        ).run();
-        return json({ ok: true, id }, 201);
-      }
-
-      // ORDERS: PDF UPLOAD
-      const pdfMatch = url.pathname.match(/^\/api\/orders\/([^/]+)\/pdf$/);
-      if (pdfMatch && request.method === 'POST') {
-        const orderId = decodeURIComponent(pdfMatch[1]);
-        const body = await request.json();
-        const filename = String(body.filename || 'guia.pdf').trim();
-        const b64 = String(body.dataBase64 || '').replace(/^data:application\/pdf;base64,/, '');
-        if (!b64) return json({ error: 'PDF vacío' }, 400);
-        if (b64.length > 2_800_000) return json({ error: 'El PDF supera 2 MB' }, 413);
-
-        await db.batch([
-          db.prepare(
-            `INSERT INTO guide_pdfs (order_id, filename, content_type, data_base64, updated_at)
-             VALUES (?, ?, 'application/pdf', ?, datetime('now'))
-             ON CONFLICT(order_id) DO UPDATE SET filename = excluded.filename, data_base64 = excluded.data_base64, updated_at = datetime('now')`
-          ).bind(orderId, filename, b64),
-          db.prepare('UPDATE orders SET pdf_name = ? WHERE id = ?').bind(filename, orderId)
-        ]);
-        return json({ ok: true, filename });
-      }
-
-      // ORDERS: SEND WHATSAPP PDF (1 CLICK)
-      const sendWspMatch = url.pathname.match(/^\/api\/orders\/([^/]+)\/send-wsp$/);
-      if (sendWspMatch && request.method === 'POST') {
-        const orderId = decodeURIComponent(sendWspMatch[1]);
-        const provider = getWhatsAppProvider(env);
-        if (!provider) {
-          return json({
-            error: 'Falta configurar Green-API, UltraMsg o Meta API en Cloudflare (Secrets).'
-          }, 400);
-        }
-
-        const order = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(orderId).first();
-        if (!order) return json({ error: 'Pedido no encontrado' }, 404);
-
-        const sede = await db.prepare('SELECT * FROM sedes WHERE id = ?').bind(order.sede_id).first();
-        const toPhone = normalizeWaPhone(sede?.phone);
-        if (!toPhone) return json({ error: 'La sede no tiene número de WhatsApp guardado' }, 400);
-
-        const pdfRow = await db.prepare('SELECT * FROM guide_pdfs WHERE order_id = ?').bind(orderId).first();
-        if (!pdfRow) return json({ error: 'Primero adjunta el PDF de la guía a este pedido' }, 400);
-
-        const caption = [
-          `Hola ${sede?.admin || 'equipo'},`,
-          `Guía de remisión para *${sede?.name || ''}*:`,
-          `• Pedido: ${order.code || 'Semanal'} (${order.type})`,
-          `• Guía: ${order.guide_no || pdfRow.filename}`,
-          `• Fecha: ${order.date}`,
-          `Por favor confirmar recepción apenas llegue. ¡Gracias!`
-        ].join('\n');
-
-        const messageId = await dispatchPdfWhatsApp(env, toPhone, pdfRow, caption, order, sede || {});
-
-        const stamp = limaStamp();
-        await db.prepare('UPDATE orders SET guide_sent = 1, guide_sent_at = ? WHERE id = ?')
-          .bind(stamp, orderId)
-          .run();
-
-        return json({ ok: true, provider, messageId, sentAt: stamp });
-      }
-
-      // ORDERS: UPDATE / DELETE
-      const orderMatch = url.pathname.match(/^\/api\/orders\/([^/]+)$/);
-      if (orderMatch) {
-        const id = decodeURIComponent(orderMatch[1]);
-        if (request.method === 'PATCH') {
-          const existing = await db.prepare('SELECT * FROM orders WHERE id = ?').bind(id).first();
-          if (!existing) return json({ error: 'No encontrado' }, 404);
-          const body = await request.json();
-          const stamp = limaStamp();
-          let history = {};
-          try { history = JSON.parse(existing.history_json || '{}'); } catch {}
-
-          const nextStatus = body.status ?? existing.status;
-          if (body.status && body.status !== existing.status) history[nextStatus] = stamp;
-
-          const nextGuideSent = body.guideSent !== undefined ? (body.guideSent ? 1 : 0) : existing.guide_sent;
-          let nextGuideSentAt = existing.guide_sent_at;
-          if (body.guideSent !== undefined) {
-            nextGuideSentAt = body.guideSent ? (existing.guide_sent_at || stamp) : '';
-          }
-
-          await db.prepare(
-            `UPDATE orders SET sede_id = ?, type = ?, code = ?, date = ?, status = ?, guide_no = ?, guide_sent = ?, guide_sent_at = ?, notes = ?, history_json = ?
-             WHERE id = ?`
-          ).bind(
-            body.sedeId ?? existing.sede_id,
-            body.type ?? existing.type,
-            body.code !== undefined ? String(body.code).trim() : existing.code,
-            body.date ?? existing.date,
-            nextStatus,
-            body.guideNo !== undefined ? String(body.guideNo).trim() : existing.guide_no,
-            nextGuideSent,
-            nextGuideSentAt,
-            body.notes !== undefined ? String(body.notes).trim() : existing.notes,
-            JSON.stringify(history),
-            id
-          ).run();
-          return json({ ok: true });
-        }
-        if (request.method === 'DELETE') {
-          await db.batch([
-            db.prepare('DELETE FROM guide_pdfs WHERE order_id = ?').bind(id),
-            db.prepare('DELETE FROM orders WHERE id = ?').bind(id)
-          ]);
-          return json({ ok: true });
-        }
-      }
-
-      // CHANGES
-      if (url.pathname === '/api/changes' && request.method === 'POST') {
-        const body = await request.json();
-        const id = uid('chg');
-        await db.prepare(
-          `INSERT INTO changes (id, sede_id, responsable, doc_type, doc_no, reason, detail, status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)`
-        ).bind(
-          id,
-          body.sedeId,
-          String(body.responsable || '').trim(),
-          String(body.docType || 'Guía de remisión').trim(),
-          String(body.docNo || '').trim(),
-          String(body.reason || '').trim(),
-          String(body.detail || '').trim(),
-          limaStamp()
-        ).run();
-        return json({ ok: true, id }, 201);
-      }
-
-      const changeMatch = url.pathname.match(/^\/api\/changes\/([^/]+)$/);
-      if (changeMatch) {
-        const id = decodeURIComponent(changeMatch[1]);
-        if (request.method === 'PATCH') {
-          const body = await request.json();
-          const status = body.status || 'pendiente';
-          const decidedAt = status === 'pendiente' ? '' : limaStamp();
-          const note = body.decisionNote !== undefined ? String(body.decisionNote).trim() : '';
-          await db.prepare('UPDATE changes SET status = ?, decision_note = ?, decided_at = ? WHERE id = ?')
-            .bind(status, note, decidedAt, id)
-            .run();
-          return json({ ok: true });
-        }
-        if (request.method === 'DELETE') {
-          await db.prepare('DELETE FROM changes WHERE id = ?').bind(id).run();
-          return json({ ok: true });
-        }
-      }
-
-      // TASKS
-      if (url.pathname === '/api/tasks' && request.method === 'POST') {
-        const body = await request.json();
-        const id = uid('tsk');
-        await db.prepare(
-          'INSERT INTO tasks (id, text, sede_id, priority, done, created_at) VALUES (?, ?, ?, ?, 0, ?)'
-        ).bind(id, String(body.text || '').trim(), body.sedeId || '', body.priority || 'media', limaStamp()).run();
-        return json({ ok: true, id }, 201);
-      }
-
-      const taskMatch = url.pathname.match(/^\/api\/tasks\/([^/]+)$/);
-      if (taskMatch) {
-        const id = decodeURIComponent(taskMatch[1]);
-        if (request.method === 'PATCH') {
-          const body = await request.json();
-          await db.prepare('UPDATE tasks SET done = ? WHERE id = ?').bind(body.done ? 1 : 0, id).run();
-          return json({ ok: true });
-        }
-        if (request.method === 'DELETE') {
-          await db.prepare('DELETE FROM tasks WHERE id = ?').bind(id).run();
-          return json({ ok: true });
-        }
-      }
-
-      return json({ error: 'Ruta no encontrada' }, 404);
-    } catch (err) {
-      return json({ error: err.message || 'Error interno' }, 500);
-    }
-  }
-};
+                `INSERT INTO orders (id, code, sede_id, type, date, status, guide_no, guide_sent, guide_sent_at, notes, history_
