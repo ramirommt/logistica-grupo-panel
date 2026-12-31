@@ -9,7 +9,7 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "logistica-db"
-database_id = "REEMPLAZAR_CON_TU_DATABASE_ID"
+database_id = "675081b0-7872-4c72-b5a0-9c09046904dd"
 
 [vars]
 WHATSAPP_API_VERSION = "v21.0"
