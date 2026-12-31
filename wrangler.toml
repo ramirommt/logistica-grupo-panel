@@ -1,0 +1,18 @@
+name = "logistica-grupo-panel"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "logistica-db"
+database_id = "REEMPLAZAR_CON_TU_DATABASE_ID"
+
+[vars]
+WHATSAPP_API_VERSION = "v21.0"
+# Opcional: si usas una plantilla aprobada en Meta con cabecera Documento, pon su nombre aquí
+WHATSAPP_TEMPLATE_NAME = ""
+WHATSAPP_TEMPLATE_LANG = "es"

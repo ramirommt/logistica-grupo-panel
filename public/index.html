@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Panel de Logística — Grupo</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { background: #0b1120; color: #e2e8f0; margin: 0; font-family: system-ui, -apple-system, sans-serif; font-size: 14px; }
+    .card { background: #111827; border: 1px solid #1f2937; border-radius: 12px; }
+    .input-ui { background: #0b1120; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 7px 10px; font-size: 13px; width: 100%; }
+    .input-ui:focus { outline: none; border-color: #38bdf8; }
+    .btn-primary { background: #0ea5e9; color: #082f49; border-radius: 8px; padding: 7px 12px; font-size: 12px; font-weight: 600; cursor: pointer; border: none; }
+    .btn-wsp { background: #16a34a; color: #ffffff; border-radius: 8px; padding: 6px 10px; font-size: 12px; font-weight: 600; cursor: pointer; border: none; }
+    .btn-secondary { background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; padding: 6px 11px; font-size: 12px; font-weight: 500; cursor: pointer; }
+    .btn-ghost { background: transparent; color: #94a3b8; border: 1px solid transparent; border-radius: 8px; padding: 5px 8px; font-size: 12px; cursor: pointer; }
+    .btn-ghost:hover { background: #1e293b; color: #f8fafc; }
+    .badge-neutral { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; }
+    .badge-info { background: rgba(56,189,248,0.14); color: #38bdf8; border: 1px solid rgba(56,189,248,0.35); }
+    .badge-warn { background: rgba(245,158,11,0.14); color: #fbbf24; border: 1px solid rgba(245,158,11,0.35); }
+    .badge-ok { background: rgba(34,197,94,0.14); color: #4ade80; border: 1px solid rgba(34,197,94,0.35); }
+    .badge-err { background: rgba(239,68,68,0.14); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }
+    .modal-backdrop { background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(2px); }
+  </style>
+</head>
+<body class="antialiased">
+  <div class="max-w-7xl mx-auto px-3 sm:px-5 py-4 space-y-4">
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-slate-800">
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-lg font-semibold">Panel de Logística</h1>
+          <span class="badge-info text-xs px-2 py-0.5 rounded-full">17 sedes · Cloudflare D1</span>
+          <span id="wsp-api-badge" class="badge-warn text-xs px-2 py-0.5 rounded-full">Verificando API Meta...</span>
+        </div>
+        <p class="text-xs text-slate-400 mt-0.5">Pedidos, guías PDF de Kipu, envío WhatsApp en 1 clic, cambios y pendientes.</p>
+      </div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <a href="https://app.mikipu.com/guia-remision/lista" target="_blank" rel="noopener noreferrer" class="btn-secondary no-underline">Abrir Kipu ↗</a>
+        <button onclick="openOrderModal()" class="btn-primary">+ Nuevo pedido</button>
+      </div>
+    </header>
+
+    <nav class="flex flex-wrap items-center gap-1.5 pb-1">
+      <button data-tab="resumen" onclick="switchTab('resumen')" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-700 cursor-pointer">Vista general</button>
+      <button data-tab="pedidos" onclick="switchTab('pedidos')" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-700 cursor-pointer">Pedidos y guías <span id="tab-count-pedidos"></span></button>
+      <button data-tab="cambios" onclick="switchTab('cambios')" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-700 cursor-pointer">Cambios <span id="tab-count-cambios"></span></button>
+      <button data-tab="pendientes" onclick="switchTab('pendientes')" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-700 cursor-pointer">Pendientes <span id="tab-count-pendientes"></span></button>
+      <button data-tab="sedes" onclick="switchTab('sedes')" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-700 cursor-pointer">Sedes</button>
+    </nav>
+
+    <!-- RESUMEN -->
+    <section id="view-resumen" class="space-y-4">
+      <div id="kpi-grid" class="grid grid-cols-2 lg:grid-cols-5 gap-3"></div>
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="lg:col-span-2 card p-4 space-y-3">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold">Requieren seguimiento ahora</h2>
+            <button onclick="generateWeekly()" class="btn-secondary">+ Generar semana (17 sedes)</button>
+          </div>
+          <div id="resumen-orders" class="space-y-2"></div>
+        </div>
+        <div class="card p-4 space-y-3">
+          <h2 class="text-sm font-semibold">Pendientes rápidos</h2>
+          <form onsubmit="addQuickTask(event)" class="flex gap-2">
+            <input id="quick-task" type="text" placeholder="Anotar pendiente..." class="input-ui flex-1" />
+            <button class="btn-primary shrink-0" type="submit">Añadir</button>
+          </form>
+          <div id="resumen-tasks" class="space-y-1.5"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PEDIDOS -->
+    <section id="view-pedidos" class="hidden space-y-3">
+      <div class="card p-3 flex flex-wrap items-center gap-2">
+        <input id="filter-search" oninput="renderOrders()" placeholder="Buscar sede, pedido o guía..." class="input-ui sm:w-64" />
+        <select id="filter-status" onchange="renderOrders()" class="input-ui sm:w-44">
+          <option value="">Todos los estados</option>
+          <option value="programado">Programado</option>
+          <option value="salio">Salió</option>
+          <option value="llego">Llegó</option>
+          <option value="confirmado">Confirmado</option>
+        </select>
+        <button onclick="generateWeekly()" class="btn-secondary ml-auto">+ Generar semana (17 sedes)</button>
+      </div>
+      <div class="card overflow-x-auto">
+        <table class="w-full text-left border-collapse text-xs">
+          <thead>
+            <tr class="border-b border-slate-800 text-slate-400">
+              <th class="py-2.5 px-3">Pedido / Sede</th>
+              <th class="py-2.5 px-3">Fecha</th>
+              <th class="py-2.5 px-3">Estado</th>
+              <th class="py-2.5 px-3">Guía + PDF</th>
+              <th class="py-2.5 px-3 text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="orders-tbody" class="divide-y divide-slate-800"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- CAMBIOS -->
+    <section id="view-cambios" class="hidden space-y-3">
+      <div class="card p-3 flex items-center justify-between">
+        <span class="text-xs text-slate-400">Solicitudes de cambio de factura o guía</span>
+        <button onclick="openChangeModal()" class="btn-primary">+ Nueva solicitud</button>
+      </div>
+      <div id="changes-list" class="space-y-2.5"></div>
+    </section>
+
+    <!-- PENDIENTES -->
+    <section id="view-pendientes" class="hidden space-y-3">
+      <form onsubmit="addQuickTask(event, 'full-task')" class="card p-3 flex gap-2">
+        <input id="full-task" type="text" placeholder="Nuevo pendiente..." class="input-ui flex-1" />
+        <button class="btn-primary" type="submit">Añadir</button>
+      </form>
+      <div id="tasks-list" class="space-y-2"></div>
+    </section>
+
+    <!-- SEDES -->
+    <section id="view-sedes" class="hidden grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"></section>
+  </div>
+
+  <!-- MODAL PEDIDO -->
+  <div id="modal-order" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-3">
+    <div class="card w-full max-w-md p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 id="modal-order-title" class="text-sm font-semibold">Pedido</h3>
+        <button onclick="closeModal('modal-order')" class="btn-ghost">✕</button>
+      </div>
+      <form onsubmit="saveOrder(event)" class="space-y-2.5">
+        <input type="hidden" id="order-id" />
+        <select id="order-sede" class="input-ui" required></select>
+        <div class="grid grid-cols-2 gap-2">
+          <select id="order-type" class="input-ui"><option value="semanal">Semanal</option><option value="adicional">Adicional</option></select>
+          <input id="order-date" type="date" class="input-ui" required />
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input id="order-code" type="text" placeholder="N.° Pedido" class="input-ui" />
+          <input id="order-guide" type="text" placeholder="N.° Guía Kipu" class="input-ui" />
+        </div>
+        <select id="order-status" class="input-ui">
+          <option value="programado">Programado</option>
+          <option value="salio">Salió</option>
+          <option value="llego">Llegó</option>
+          <option value="confirmado">Confirmado</option>
+        </select>
+        <textarea id="order-notes" rows="2" placeholder="Observaciones" class="input-ui"></textarea>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('modal-order')" class="btn-secondary">Cancelar</button>
+          <button type="submit" class="btn-primary">Guardar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL CAMBIO -->
+  <div id="modal-change" class="hidden fixed inset-0 z-50 modal-backdrop flex items-center justify-center p-3">
+    <div class="card w-full max-w-md p-4 space-y-3">
+      <div class="flex items-center justify-between">
+        <h3 class="text-sm font-semibold">Solicitud de cambio</h3>
+        <button onclick="closeModal('modal-change')" class="btn-ghost">✕</button>
+      </div>
+      <form onsubmit="saveChange(event)" class="space-y-2.5">
+        <select id="chg-sede" class="input-ui" required></select>
+        <input id="chg-resp" type="text" placeholder="Responsable que reporta *" class="input-ui" required />
+        <div class="grid grid-cols-2 gap-2">
+          <select id="chg-doctype" class="input-ui"><option>Guía de remisión</option><option>Factura</option></select>
+          <input id="chg-docno" type="text" placeholder="N.° Documento *" class="input-ui" required />
+        </div>
+        <input id="chg-reason" type="text" placeholder="Motivo *" class="input-ui" required />
+        <textarea id="chg-detail" rows="2" placeholder="Detalle del ítem" class="input-ui"></textarea>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" onclick="closeModal('modal-change')" class="btn-secondary">Cancelar</button>
+          <button type="submit" class="btn-primary">Registrar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <input id="hidden-pdf-input" type="file" accept="application/pdf" class="hidden" />
+  <div id="toast" class="hidden fixed bottom-4 right-4 z-50 card px-3.5 py-2 text-xs font-medium shadow-lg"></div>
+
+  <script>
+    const STATUS_ORDER = ['programado', 'salio', 'llego', 'confirmado'];
+    const STATUS_LABEL = { programado: 'Programado', salio: 'Salió', llego: 'Llegó', confirmado: 'Confirmado' };
+    const STATUS_BADGE = { programado: 'badge-neutral', salio: 'badge-info', llego: 'badge-warn', confirmado: 'badge-ok' };
+    const NEXT_LABEL = { programado: 'Salió', salio: 'Llegó', llego: 'Confirmar' };
+
+    let currentTab = 'resumen';
+    let state = { sedes: [], orders: [], changes: [], tasks: [], whatsappConfigured: false };
+    let pendingPdfOrderId = null;
+
+    function esc(s) { return String(s ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' })[m]); }
+    function toast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.add('hidden'), 2800);
+    }
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...opts });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+      return data;
+    }
+
+    async function refresh() {
+      state = await api('/api/bootstrap');
+      const badge = document.getElementById('wsp-api-badge');
+      badge.textContent = state.whatsappConfigured ? 'Meta API lista (1 clic PDF)' : 'Meta API pendiente (usa wa.me o adjunta PDF)';
+      badge.className = `text-xs px-2 py-0.5 rounded-full ${state.whatsappConfigured ? 'badge-ok' : 'badge-warn'}`;
+
+      const opts = state.sedes.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+      document.getElementById('order-sede').innerHTML = opts;
+      document.getElementById('chg-sede').innerHTML = opts;
+
+      document.getElementById('tab-count-pedidos').textContent = `(${state.orders.length})`;
+      document.getElementById('tab-count-cambios').textContent = `(${state.changes.filter(c => c.status === 'pendiente').length})`;
+      document.getElementById('tab-count-pendientes').textContent = `(${state.tasks.filter(t => !t.done).length})`;
+
+      renderCurrent();
+    }
+
+    function switchTab(tab) {
+      currentTab = tab;
+      ['resumen', 'pedidos', 'cambios', 'pendientes', 'sedes'].forEach(t => {
+        document.getElementById('view-' + t).classList.toggle('hidden', t !== tab);
+      });
+      document.querySelectorAll('.tab-btn').forEach(b => {
+        const active = b.dataset.tab === tab;
+        b.style.background = active ? '#0ea5e9' : '#111827';
+        b.style.color = active ? '#082f49' : '#e2e8f0';
+      });
+      renderCurrent();
+    }
+
+    function getSede(id) { return state.sedes.find(s => s.id === id) || { name: 'Sin sede', admin: '', phone: '' }; }
+
+    function renderCurrent() {
+      if (currentTab === 'resumen') renderResumen();
+      if (currentTab === 'pedidos') renderOrders();
+      if (currentTab === 'cambios') renderChanges();
+      if (currentTab === 'pendientes') renderTasks();
+      if (currentTab === 'sedes') renderSedes();
+    }
+
+    function renderResumen() {
+      const kpis = [
+        ['Guías sin enviar', state.orders.filter(o => !o.guideSent).length, '#fbbf24'],
+        ['En tránsito', state.orders.filter(o => o.status === 'salio').length, '#38bdf8'],
+        ['Sin confirmar', state.orders.filter(o => o.status === 'llego').length, '#fbbf24'],
+        ['Cambios pend.', state.changes.filter(c => c.status === 'pendiente').length, '#f87171'],
+        ['Confirmados', state.orders.filter(o => o.status === 'confirmado').length, '#4ade80']
+      ];
+      document.getElementById('kpi-grid').innerHTML = kpis.map(([l, v, c]) => `
+        <div class="card p-3">
+          <div class="text-xs text-slate-400">${l}</div>
+          <div class="text-2xl font-semibold mt-0.5" style="color:${c}">${v}</div>
+        </div>
+      `).join('');
+
+      const urgent = state.orders.filter(o => o.status !== 'confirmado' || !o.guideSent).slice(0, 8);
+      document.getElementById('resumen-orders').innerHTML = urgent.length
+        ? urgent.map(o => orderActionCard(o)).join('')
+        : `<div class="text-xs text-slate-400 py-4 text-center">Sin pedidos pendientes.</div>`;
+
+      const openTasks = state.tasks.filter(t => !t.done);
+      document.getElementById('resumen-tasks').innerHTML = openTasks.length
+        ? openTasks.map(t => `
+            <label class="flex items-start gap-2 p-2 rounded-lg border border-slate-800 cursor-pointer text-xs">
+              <input type="checkbox" onchange="toggleTask('${t.id}', true)" class="mt-0.5" />
+              <span>${esc(t.text)}</span>
+            </label>
+          `).join('')
+        : `<div class="text-xs text-slate-400 py-4 text-center">Sin pendientes abiertos.</div>`;
+    }
+
+    function orderActionCard(o) {
+      const s = getSede(o.sedeId);
+      const next = STATUS_ORDER[STATUS_ORDER.indexOf(o.status) + 1];
+      return `
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 rounded-lg border border-slate-800 text-xs">
+          <div>
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-semibold">${esc(s.name)}</span>
+              <span class="text-slate-400">${esc(o.code)}</span>
+              <span class="px-1.5 py-0.5 rounded-full ${STATUS_BADGE[o.status]}">${STATUS_LABEL[o.status]}</span>
+              ${o.pdfName ? `<span class="badge-ok px-1.5 py-0.5 rounded-full">PDF listo</span>` : `<span class="badge-neutral px-1.5 py-0.5 rounded-full">Sin PDF</span>`}
+            </div>
+            <div class="text-slate-400 mt-0.5">${esc(o.date)} · Guía: ${esc(o.guideNo || '—')}</div>
+          </div>
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <button onclick="attachPdf('${o.id}')" class="btn-secondary">${o.pdfName ? 'Cambiar PDF' : 'Adjuntar PDF'}</button>
+            <button onclick="sendPdfWsp('${o.id}')" class="btn-wsp">${o.guideSent ? '✓ Reenviar WSP' : 'Enviar PDF WSP'}</button>
+            ${next ? `<button onclick="advanceOrder('${o.id}','${next}')" class="btn-primary">${NEXT_LABEL[o.status]} →</button>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function renderOrders() {
+      const q = (document.getElementById('filter-search').value || '').toLowerCase();
+      const st = document.getElementById('filter-status').value;
+      const rows = state.orders.filter(o => {
+        const s = getSede(o.sedeId);
+        if (st && o.status !== st) return false;
+        if (q && !`${s.name} ${o.code} ${o.guideNo}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      document.getElementById('orders-tbody').innerHTML = rows.map(o => {
+        const s = getSede(o.sedeId);
+        const next = STATUS_ORDER[STATUS_ORDER.indexOf(o.status) + 1];
+        return `
+          <tr>
+            <td class="py-2.5 px-3"><div class="font-medium">${esc(s.name)}</div><div class="text-slate-400">${esc(o.code)}</div></td>
+            <td class="py-2.5 px-3">${esc(o.date)}</td>
+            <td class="py-2.5 px-3">
+              <span class="px-2 py-0.5 rounded-full ${STATUS_BADGE[o.status]}">${STATUS_LABEL[o.status]}</span>
+              ${next ? `<button onclick="advanceOrder('${o.id}','${next}')" class="btn-secondary ml-1">${NEXT_LABEL[o.status]} →</button>` : ''}
+            </td>
+            <td class="py-2.5 px-3">
+              <div>${esc(o.guideNo || '—')} · ${o.pdfName ? `<span class="text-emerald-400">${esc(o.pdfName)}</span>` : 'Sin PDF'}</div>
+              <div class="text-slate-400">${o.guideSent ? `Enviado: ${esc(o.guideSentAt)}` : 'Pendiente de envío'}</div>
+            </td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap space-x-1">
+              <button onclick="attachPdf('${o.id}')" class="btn-secondary">PDF</button>
+              <button onclick="sendPdfWsp('${o.id}')" class="btn-wsp">${o.guideSent ? '✓ WSP' : 'Enviar WSP'}</button>
+              <button onclick="openOrderModal('${o.id}')" class="btn-ghost">Editar</button>
+              <button onclick="deleteOrder('${o.id}')" class="btn-ghost text-red-400">Eliminar</button>
+            </td>
+          </tr>
+        `;
+      }).join('') || `<tr><td colspan="5" class="py-8 text-center text-slate-400">Sin pedidos.</td></tr>`;
+    }
+
+    function attachPdf(orderId) {
+      pendingPdfOrderId = orderId;
+      document.getElementById('hidden-pdf-input').click();
+    }
+
+    document.getElementById('hidden-pdf-input').addEventListener('change', async e => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || !pendingPdfOrderId) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          await api(`/api/orders/${pendingPdfOrderId}/pdf`, {
+            method: 'POST',
+            body: JSON.stringify({ filename: file.name, dataBase64: reader.result })
+          });
+          toast(`PDF adjuntado: ${file.name}`);
+          await refresh();
+        } catch (err) { toast(err.message); }
+      };
+      reader.readAsDataURL(file);
+    });
+
+    async function sendPdfWsp(orderId) {
+      try {
+        const res = await api(`/api/orders/${orderId}/send-wsp`, { method: 'POST' });
+        toast(`PDF enviado por WhatsApp (${res.sentAt})`);
+        await refresh();
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+
+    async function advanceOrder(id, next) {
+      await api(`/api/orders/${id}`, { method: 'PATCH', body: JSON.stringify({ status: next }) });
+      await refresh();
+      toast(`Actualizado a ${STATUS_LABEL[next]}`);
+    }
+
+    async function generateWeekly() {
+      const res = await api('/api/orders/weekly', { method: 'POST' });
+      await refresh();
+      toast(`Se crearon ${res.created} pedidos semanales`);
+    }
+
+    function openOrderModal(id) {
+      const o = id ? state.orders.find(x => x.id === id) : null;
+      document.getElementById('order-id').value = o ? o.id : '';
+      document.getElementById('order-sede').value = o ? o.sedeId : state.sedes[0]?.id || '';
+      document.getElementById('order-type').value = o ? o.type : 'adicional';
+      document.getElementById('order-date').value = o ? o.date : new Date().toISOString().slice(0, 10);
+      document.getElementById('order-code').value = o ? o.code : '';
+      document.getElementById('order-guide').value = o ? o.guideNo : '';
+      document.getElementById('order-status').value = o ? o.status : 'programado';
+      document.getElementById('order-notes').value = o ? o.notes : '';
+      document.getElementById('modal-order').classList.remove('hidden');
+    }
+
+    async function saveOrder(e) {
+      e.preventDefault();
+      const id = document.getElementById('order-id').value;
+      const body = {
+        sedeId: document.getElementById('order-sede').value,
+        type: document.getElementById('order-type').value,
+        date: document.getElementById('order-date').value,
+        code: document.getElementById('order-code').value,
+        guideNo: document.getElementById('order-guide').value,
+        status: document.getElementById('order-status').value,
+        notes: document.getElementById('order-notes').value
+      };
+      await api(id ? `/api/orders/${id}` : '/api/orders', { method: id ? 'PATCH' : 'POST', body: JSON.stringify(body) });
+      closeModal('modal-order');
+      await refresh();
+    }
+
+    async function deleteOrder(id) {
+      if (!confirm('¿Eliminar pedido?')) return;
+      await api(`/api/orders/${id}`, { method: 'DELETE' });
+      await refresh();
+    }
+
+    function renderChanges() {
+      document.getElementById('changes-list').innerHTML = state.changes.map(c => `
+        <div class="card p-3 text-xs space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <div><strong>${esc(getSede(c.sedeId).name)}</strong> · ${esc(c.docType)} ${esc(c.docNo)}</div>
+            <span class="px-2 py-0.5 rounded-full ${c.status === 'aprobado' ? 'badge-ok' : c.status === 'rechazado' ? 'badge-err' : 'badge-warn'}">${esc(c.status)}</span>
+          </div>
+          <div>Responsable: <strong>${esc(c.responsable)}</strong> · Motivo: ${esc(c.reason)}</div>
+          ${c.detail ? `<div class="text-slate-400">${esc(c.detail)}</div>` : ''}
+          ${c.status === 'pendiente' ? `
+            <div class="flex gap-2 pt-1">
+              <button onclick="decideChange('${c.id}','aprobado')" class="btn-primary">Aprobar</button>
+              <button onclick="decideChange('${c.id}','rechazado')" class="btn-secondary">Rechazar</button>
+            </div>` : ''}
+        </div>
+      `).join('') || `<div class="card p-6 text-center text-xs text-slate-400">Sin solicitudes.</div>`;
+    }
+
+    function openChangeModal() { document.getElementById('modal-change').classList.remove('hidden'); }
+    async function saveChange(e) {
+      e.preventDefault();
+      await api('/api/changes', {
+        method: 'POST',
+        body: JSON.stringify({
+          sedeId: document.getElementById('chg-sede').value,
+          responsable: document.getElementById('chg-resp').value,
+          docType: document.getElementById('chg-doctype').value,
+          docNo: document.getElementById('chg-docno').value,
+          reason: document.getElementById('chg-reason').value,
+          detail: document.getElementById('chg-detail').value
+        })
+      });
+      closeModal('modal-change');
+      await refresh();
+    }
+
+    async function decideChange(id, status) {
+      const note = prompt('Comentario opcional:') || '';
+      await api(`/api/changes/${id}`, { method: 'PATCH', body: JSON.stringify({ status, decisionNote: note }) });
+      await refresh();
+    }
+
+    async function addQuickTask(e, inputId = 'quick-task') {
+      e.preventDefault();
+      const inp = document.getElementById(inputId);
+      const text = inp.value.trim();
+      if (!text) return;
+      await api('/api/tasks', { method: 'POST', body: JSON.stringify({ text }) });
+      inp.value = '';
+      await refresh();
+    }
+
+    async function toggleTask(id, done) {
+      await api(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ done }) });
+      await refresh();
+    }
+
+    function renderTasks() {
+      document.getElementById('tasks-list').innerHTML = state.tasks.map(t => `
+        <div class="card p-3 flex items-center justify-between text-xs">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" ${t.done ? 'checked' : ''} onchange="toggleTask('${t.id}', this.checked)" />
+            <span class="${t.done ? 'line-through text-slate-500' : ''}">${esc(t.text)}</span>
+          </label>
+          <button onclick="api('/api/tasks/${t.id}',{method:'DELETE'}).then(refresh)" class="btn-ghost text-red-400">Eliminar</button>
+        </div>
+      `).join('') || `<div class="card p-6 text-center text-xs text-slate-400">Sin pendientes.</div>`;
+    }
+
+    function renderSedes() {
+      document.getElementById('view-sedes').innerHTML = state.sedes.map(s => `
+        <div class="card p-3 text-xs space-y-1">
+          <div class="font-semibold">${esc(s.name)}</div>
+          <div class="text-slate-400">${esc(s.admin)} · ${esc(s.phone || 'Sin celular')}</div>
+        </div>
+      `).join('');
+    }
+
+    function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+    switchTab('resumen');
+    refresh().catch(err => toast(err.message));
+  </script>
+</body>
+</html>
