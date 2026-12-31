@@ -236,13 +236,70 @@ export default {
           db.prepare('SELECT * FROM changes ORDER BY created_at DESC').all(),
           db.prepare('SELECT * FROM tasks ORDER BY done ASC, created_at DESC').all()
         ]);
+        const provider = getWhatsAppProvider(env);
         return json({
           sedes: sedesRes.results || [],
           orders: (ordersRes.results || []).map(mapOrder),
           changes: (changesRes.results || []).map(mapChange),
           tasks: (tasksRes.results || []).map(mapTask),
-          whatsappConfigured: !!(env.WHATSAPP_TOKEN && env.WHATSAPP_PHONE_ID)
+          whatsappConfigured: !!provider,
+          whatsappProvider: provider
         });
+      }
+
+      // KIPU CHROME EXTENSION SYNC
+      if (url.pathname === '/api/kipu-sync' && request.method === 'POST') {
+        const body = await request.json();
+        const correlativo = String(body.correlativo || '').trim();
+        const tienda = String(body.tienda || '').trim();
+        if (!correlativo && !tienda) return json({ error: 'Falta correlativo o tienda' }, 400);
+
+        const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+        const allSedes = (await db.prepare('SELECT * FROM sedes').all()).results || [];
+        const tNorm = norm(tienda);
+        const matchedSede = allSedes.find(s => norm(s.name) === tNorm) ||
+          allSedes.find(s => norm(s.name) && (tNorm.includes(norm(s.name)) || norm(s.name).includes(tNorm))) ||
+          null;
+        const sedeId = matchedSede ? matchedSede.id : 's_test';
+
+        // Convertir dd/mm/yyyy -> yyyy-mm-dd si viene de Kipu
+        let isoDate = limaDateISO();
+        const dm = String(body.fecha || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+        if (dm) isoDate = `${dm[3]}-${dm[2].padStart(2, '0')}-${dm[1].padStart(2, '0')}`;
+
+        const stamp = limaStamp();
+        let existing = correlativo
+          ? await db.prepare('SELECT * FROM orders WHERE guide_no = ?').bind(correlativo).first()
+          : null;
+
+        let orderId;
+        if (existing) {
+          orderId = existing.id;
+        } else {
+          orderId = uid('ord');
+          const notes = [body.cantidad ? `Cant: ${body.cantidad}` : '', body.peso ? `Peso: ${body.peso} kg` : ''].filter(Boolean).join(' · ');
+          await db.prepare(
+            `INSERT INTO orders (id, code, sede_id, type, date, status, guide_no, guide_sent, guide_sent_at, notes, history_json)
+             VALUES (?, ?, ?, 'semanal', ?, 'salio', ?, 0, '', ?, ?)`
+          ).bind(orderId, correlativo || `KIPU-${Date.now().toString().slice(-4)}`, sedeId, isoDate, correlativo, notes, JSON.stringify({ programado: stamp, salio: stamp })).run();
+        }
+
+        if (body.pdfBase64) {
+          const filename = String(body.pdfFilename || `${correlativo || 'guia'}.pdf`).trim();
+          const b64 = String(body.pdfBase64).replace(/^data:application\/pdf;base64,/, '');
+          if (b64 && b64.length <= 2_800_000) {
+            await db.batch([
+              db.prepare(
+                `INSERT INTO guide_pdfs (order_id, filename, content_type, data_base64, updated_at)
+                 VALUES (?, ?, 'application/pdf', ?, datetime('now'))
+                 ON CONFLICT(order_id) DO UPDATE SET filename = excluded.filename, data_base64 = excluded.data_base64, updated_at = datetime('now')`
+              ).bind(orderId, filename, b64),
+              db.prepare('UPDATE orders SET pdf_name = ? WHERE id = ?').bind(filename, orderId)
+            ]);
+          }
+        }
+
+        return json({ ok: true, orderId, sedeName: matchedSede?.name || tienda });
       }
 
       // SEDES
@@ -336,9 +393,10 @@ export default {
       const sendWspMatch = url.pathname.match(/^\/api\/orders\/([^/]+)\/send-wsp$/);
       if (sendWspMatch && request.method === 'POST') {
         const orderId = decodeURIComponent(sendWspMatch[1]);
-        if (!env.WHATSAPP_TOKEN || !env.WHATSAPP_PHONE_ID) {
+        const provider = getWhatsAppProvider(env);
+        if (!provider) {
           return json({
-            error: 'Falta configurar WHATSAPP_TOKEN y WHATSAPP_PHONE_ID en Cloudflare (secrets).'
+            error: 'Falta configurar Green-API, UltraMsg o Meta API en Cloudflare (Secrets).'
           }, 400);
         }
 
@@ -352,7 +410,6 @@ export default {
         const pdfRow = await db.prepare('SELECT * FROM guide_pdfs WHERE order_id = ?').bind(orderId).first();
         if (!pdfRow) return json({ error: 'Primero adjunta el PDF de la guía a este pedido' }, 400);
 
-        const mediaId = await uploadPdfToMeta(env, pdfRow);
         const caption = [
           `Hola ${sede?.admin || 'equipo'},`,
           `Guía de remisión para *${sede?.name || ''}*:`,
@@ -362,16 +419,14 @@ export default {
           `Por favor confirmar recepción apenas llegue. ¡Gracias!`
         ].join('\n');
 
-        const metaRes = await sendWhatsAppDocument(
-          env, toPhone, mediaId, pdfRow.filename || 'guia.pdf', caption, order, sede || {}
-        );
+        const messageId = await dispatchPdfWhatsApp(env, toPhone, pdfRow, caption, order, sede || {});
 
         const stamp = limaStamp();
         await db.prepare('UPDATE orders SET guide_sent = 1, guide_sent_at = ? WHERE id = ?')
           .bind(stamp, orderId)
           .run();
 
-        return json({ ok: true, messageId: metaRes?.messages?.[0]?.id || null, sentAt: stamp });
+        return json({ ok: true, provider, messageId, sentAt: stamp });
       }
 
       // ORDERS: UPDATE / DELETE

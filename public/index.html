@@ -210,7 +210,9 @@
     async function refresh() {
       state = await api('/api/bootstrap');
       const badge = document.getElementById('wsp-api-badge');
-      badge.textContent = state.whatsappConfigured ? 'Meta API lista (1 clic PDF)' : 'Meta API pendiente (usa wa.me o adjunta PDF)';
+      badge.textContent = state.whatsappConfigured
+        ? `WhatsApp listo (${state.whatsappProvider || 'API'} · 1 clic PDF)`
+        : 'API WhatsApp pendiente (configura Green-API / UltraMsg / Meta)';
       badge.className = `text-xs px-2 py-0.5 rounded-full ${state.whatsappConfigured ? 'badge-ok' : 'badge-warn'}`;
 
       const opts = state.sedes.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
